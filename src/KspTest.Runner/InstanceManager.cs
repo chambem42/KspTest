@@ -69,6 +69,7 @@ namespace KspTest.Runner
                     info.Save(dir);
                     // (KSPBurst's compiler package, unpacked by its first run here: the shared one's)
                     BurstShare.Share(dir, Root, log);
+                    EnsureQuickStart(dir, info, log);
                     return new KspInstall(dir);
                 }
 
@@ -113,7 +114,55 @@ namespace KspTest.Runner
 
                 log($"instance {name}: ready in {clock.Elapsed.TotalSeconds:F0} s" +
                     (info.Installed.Count > 0 ? ": " + string.Join(", ", info.Installed.Select(kv => $"{kv.Key} {kv.Value}")) : ""));
+                EnsureQuickStart(dir, info, log);
                 return new KspInstall(dir);
+            }
+        }
+
+        /// <summary>
+        ///     The mod every instance gets for playing it by hand: QuickStart, set to go straight into the last save's SPH.
+        ///     The runner switches it off for its own runs (<see cref="InstallTweaks.DisableQuickStart" />).  Not part of the
+        ///     instance's name, so instances made before it get it on their next use instead of being made again.
+        /// </summary>
+        public const string QuickStartMod = "QuickStart";
+
+        // QuickStart's settings: gameScene 6 = GameScenes.EDITOR, editorFacility 2 = EditorFacility.SPH
+        private static readonly string[] QuickStartConfig =
+        {
+            "Enabled = True", "Debug = False", "WaitLoading = 0.5", "editorTimeToSave = 30", "enableEditorAutoSaveShip = True",
+            "enableEditorLoadAutoSave = True", "enablePauseOnFlight = False", "evenlySpaceToggles = True", "abbreviations = False",
+            "enableBlackScreen = True", "enableStopWatch = True", "gameScene = 6", "editorFacility = 2", "Lang = EN", "KeyEscape = Escape",
+        };
+
+        /// <summary>
+        ///     Installs QuickStart (and what it depends on) into an instance that has none, its scene set to the SPH.  One that
+        ///     has it is left as it is (settings changed by hand stay).  A failure is only logged: the instance still runs.
+        /// </summary>
+        private void EnsureQuickStart(string dir, InstanceInfo info, Action<string> log)
+        {
+            string qs = Path.Combine(dir, "GameData", "QuickMods", "QuickStart");
+            if (Directory.Exists(qs) || _settings.Ckan == null)
+                return;
+            try
+            {
+                var ckan = new Ckan(_settings.Ckan);
+                try { ckan.Install(dir, new[] { QuickStartMod }, log); }
+                catch (Exception)
+                {
+                    // an instance's module list is as old as the instance: refreshed once
+                    ckan.Update(dir, log);
+                    ckan.Install(dir, new[] { QuickStartMod }, log);
+                }
+
+                info.Installed = ckan.Installed(dir);
+                info.Save(dir);
+                Directory.CreateDirectory(qs);
+                File.WriteAllLines(Path.Combine(qs, "Config.txt"), QuickStartConfig);
+                log($"instance {info.Name}: QuickStart installed (opens the last save's SPH; off during runs)");
+            }
+            catch (Exception e)
+            {
+                log($"instance {info.Name}: QuickStart not installed: {e.Message}");
             }
         }
 
