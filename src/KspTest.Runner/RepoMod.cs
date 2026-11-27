@@ -252,7 +252,7 @@ namespace KspTest.Runner
                     continue;
                 string to = Path.Combine(stage, f.Substring(folder.Length).TrimStart('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                File.Copy(f, to, true);
+                StockBase.CopyOver(f, to);
                 over++;
             }
             log($"{name}: CKAN's copy with {over} files from {Path.GetFileName(dir)} over it");

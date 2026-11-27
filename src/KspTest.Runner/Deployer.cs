@@ -214,7 +214,7 @@ namespace KspTest.Runner
                 var d = new FileInfo(dest);
                 if (d.Exists && d.Length == s.Length && d.LastWriteTimeUtc == s.LastWriteTimeUtc)
                     continue;
-                File.Copy(f, dest, true);
+                StockBase.CopyOver(f, dest);
                 copied++;
             }
 
@@ -226,6 +226,12 @@ namespace KspTest.Runner
 
             foreach (string f in Directory.GetFiles(to).Where(f => !wanted.Contains(Path.GetFileName(f))))
             {
+                // (one CopyOver renamed aside, still open, is left for a later run)
+                if (Path.GetFileName(f).Contains(StockBase.AsideMark))
+                {
+                    StockBase.TryDelete(f);
+                    continue;
+                }
                 File.Delete(f);
                 removed++;
             }
@@ -241,7 +247,7 @@ namespace KspTest.Runner
         {
             Directory.CreateDirectory(to);
             foreach (string f in Directory.GetFiles(from))
-                File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+                StockBase.CopyOver(f, Path.Combine(to, Path.GetFileName(f)));
             foreach (string d in Directory.GetDirectories(from))
                 CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
         }
@@ -256,14 +262,14 @@ namespace KspTest.Runner
                 PruneBackups(to);
             }
 
-            File.Copy(from, to, true);
+            StockBase.CopyOver(from, to);
             log($"deploy {Path.GetFileName(from)} -> {to}");
         }
 
         private static void CopyIfThere(string from, string to)
         {
             if (File.Exists(from) && !(File.Exists(to) && SameFile(from, to)))
-                File.Copy(from, to, true);
+                StockBase.CopyOver(from, to);
         }
 
         // File.Copy keeps the time written, so a copy made earlier matches by size and time without reading either;

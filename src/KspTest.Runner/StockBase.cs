@@ -128,6 +128,44 @@ namespace KspTest.Runner
         }
 
         /// <summary>
+        ///     Copies a file over another without writing into the one there: that name is removed first, so the copy is a
+        ///     file of its own.  File.Copy(from, to, true) opens the file there and rewrites it, and through a hard link (or a
+        ///     symbolic link) that rewrites every name it has: an instance's mod DLL linked to another install's took a test
+        ///     build into that install.  One that cannot be deleted (a running KSP has it open) is renamed aside
+        ///     (<see cref="AsideMark" />) and deleted when it can be.
+        /// </summary>
+        public static void CopyOver(string from, string to)
+        {
+            if (File.Exists(to))
+            {
+                try { File.Delete(to); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    string aside = to + AsideMark + Guid.NewGuid().ToString("N");
+                    File.Move(to, aside);
+                    TryDelete(aside);
+                }
+            }
+
+            File.Copy(from, to);
+        }
+
+        /// <summary>In the name of a file <see cref="CopyOver" /> renamed aside: deleted when it can be, kept when not.</summary>
+        public const string AsideMark = ".ksptest-old-";
+
+        /// <summary>Deletes a file if it can be (false: in use, or read only).</summary>
+        public static bool TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>
         ///     Deletes a folder and everything in it, removing junctions and symbolic links without following them: an
         ///     instance's GameData/Squad must not take the source's Squad with it.
         /// </summary>

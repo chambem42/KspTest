@@ -105,7 +105,7 @@ namespace KspTest.Runner
                     string rel = Path.Combine("Ships", facility, Path.GetFileName(f));
                     string to = Path.Combine(target, rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                    File.Copy(f, to, true);
+                    StockBase.CopyOver(f, to);
                     placed[rel] = Hash(to);
                     log($"craft {Path.GetFileName(f)} -> {rel}");
                 }

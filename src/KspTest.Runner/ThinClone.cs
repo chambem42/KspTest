@@ -298,14 +298,14 @@ namespace KspTest.Runner
         {
             if (File.Exists(dst) && File.GetLastWriteTimeUtc(dst) >= File.GetLastWriteTimeUtc(src) && new FileInfo(dst).Length == new FileInfo(src).Length)
                 return 0;
-            File.Copy(src, dst, true);
+            StockBase.CopyOver(src, dst);
             return 1;
         }
 
         private static void CopyIfThere(string src, string dst)
         {
             if (File.Exists(src))
-                File.Copy(src, dst, true);
+                StockBase.CopyOver(src, dst);
         }
 
         // the master's is newer and not the same
