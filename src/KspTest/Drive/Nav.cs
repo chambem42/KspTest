@@ -443,8 +443,10 @@ namespace KspTest
 
         /// <summary>
         /// Points the editor camera at the craft from a named view. "nose": head on from a little above the nose,
-        /// close enough that the wingspan fills the frame. "side", "quarter", "top": from the right, front right and
-        /// raised, above. The craft's nose is its root part's up axis (a cockpit's forward), flattened.
+        /// close enough that the wingspan fills the frame; "rear" the same from behind. "side", "quarter",
+        /// "rear-quarter", "top": from the right, front right and raised, rear right and raised, above; "side-tail"
+        /// from the right on the aft third (the fins). The craft's
+        /// nose is its root part's up axis (a cockpit's forward), flattened.
         /// </summary>
         public static void EditorCamera(string view, Bounds craft, double aboveDeg = 10, double fill = 0.9, double fovDeg = 20, double distanceOverride = 0)
         {
@@ -465,18 +467,27 @@ namespace KspTest
             double length = 2 * Math.Abs(Vector3.Dot(craft.extents, nose)), height = 2 * craft.extents.y;
             unity.fieldOfView = (float)fovDeg;   // telephoto: flatter perspective, the voxels larger on screen
             double hfov = 2 * Math.Atan(Math.Tan(fovDeg * Math.PI / 360.0) * unity.aspect);
-            Vector3 dir; double extent;
-            switch (view.ToLowerInvariant())
+            double vfov = fovDeg * Math.PI / 180.0;
+            Vector3 dir, target = craft.center; double extent, near = 0, vert = height;
+            string v = view.ToLowerInvariant();
+            switch (v)
             {
-                case "nose": dir = nose; extent = span; break;
-                case "top": dir = Vector3.up * 0.999f + nose * 0.05f; extent = Math.Max(span, length); break;
+                // nose and rear: the near end is half a length closer than the center the distance is measured to
+                case "nose": dir = nose; extent = span; near = length / 2; break;
+                case "rear": dir = -nose; extent = span; near = length / 2; break;
+                // top: the length runs up the screen, in the narrower vertical field of view
+                case "top": dir = Vector3.up * 0.999f + nose * 0.05f; extent = span; vert = length; break;
                 case "quarter": dir = (nose + right).normalized * 0.9f + Vector3.up * 0.45f; extent = Math.Max(span, length); break;
+                case "rear-quarter": dir = (-nose + right).normalized * 0.9f + Vector3.up * 0.45f; extent = Math.Max(span, length); break;
+                // side-tail: from the right, the aft third of the length filling the frame (the fins)
+                case "side-tail": dir = right; target = craft.center - nose * (float)(length / 3); extent = length * 0.36; break;
                 default: dir = right; extent = length; break;   // side
             }
-            double dist = distanceOverride > 0 ? distanceOverride : extent / fill / (2 * Math.Tan(hfov / 2));   // measured to the craft's center
-            Vector3 pos = view.ToLowerInvariant() == "nose"
-                ? craft.center + (Quaternion.AngleAxis(-(float)aboveDeg, Vector3.Cross(Vector3.up, dir).normalized) * dir.normalized) * (float)dist
-                : craft.center + dir.normalized * (float)dist;
+            double dist = distanceOverride > 0 ? distanceOverride
+                : near + Math.Max(extent / (2 * Math.Tan(hfov / 2)), vert / (2 * Math.Tan(vfov / 2))) / fill;   // measured to the craft's center
+            Vector3 pos = v == "nose" || v == "rear"
+                ? target + (Quaternion.AngleAxis(-(float)aboveDeg, Vector3.Cross(Vector3.up, dir).normalized) * dir.normalized) * (float)dist
+                : target + dir.normalized * (float)dist;
             // The controller recomputes its pose every frame from its own state, so take it out of the loop and place
             // the Unity camera directly. It stays off for the rest of the session (a test that needs the stock camera
             // back can re-enable the component).
@@ -491,7 +502,7 @@ namespace KspTest
                 if (c.transform.parent != null) c.transform.SetParent(null, true);
                 c.fieldOfView = (float)fovDeg;
                 c.transform.position = pos;
-                c.transform.LookAt(craft.center, Vector3.up);
+                c.transform.LookAt(target, Vector3.up);
                 names.Add(c.name);
             }
             Log.Info("cameras posed: " + string.Join(", ", names));

@@ -61,10 +61,14 @@ namespace KspTest
         /// part as force and torque (Flight.TorqueHoldAoA), loading no joint. "steer": every part's angular velocity
         /// set toward the attitude (Flight.SteerToAoA). "teleport": the attitude set every frame (Flight.PointAtAoA),
         /// as the probe first did - which puts every part back at its as-built pose each frame, so flexible wings fly
-        /// mid-spring at another angle than the vessel. The first two teleport only when more than 1 deg off, just
-        /// after a placement.
+        /// mid-spring at another angle than the vessel. "root": the torque hold's moment on the root part alone, the
+        /// joints carrying it (no shaking of light parts on heavy ones). All but teleport teleport only when more than
+        /// 1 deg off, just after a placement.
         /// </summary>
         public static string HoldMode = "torque";
+
+        /// <summary>The torque and root holds' natural frequency (rad/s)</summary>
+        public static double HoldWn = 15;
 
         private static void Pin(double aoaDeg)
         {
@@ -79,9 +83,13 @@ namespace KspTest
             {
                 Flight.SteerToAoA(aoaDeg);
             }
+            else if (HoldMode == "root")
+            {
+                Flight.TorqueHoldAoA(aoaDeg, HoldWn, rootOnly: true);
+            }
             else
             {
-                Flight.TorqueHoldAoA(aoaDeg);
+                Flight.TorqueHoldAoA(aoaDeg, HoldWn);
             }
         }
 
@@ -169,6 +177,12 @@ namespace KspTest
             double p = body.GetPressure(c.AltM);
             double rho = body.GetDensity(p, body.GetTemperature(c.AltM));
             double speed = c.SpeedMs > 0 ? c.SpeedMs : c.Mach * body.GetSpeedOfSound(p, rho);
+            if (QuickPlace && v != null && !v.packed && v.loaded && v.situation == Vessel.Situations.FLYING &&
+                v.altitude - terrain > 500)
+            {
+                yield return MoveTo(c, speed);
+                yield break;
+            }
             // On rails the vessel coasts on the orbit - a ballistic arc - for CoastSec (as the last placement took)
             // before it unpacks, and nothing may touch it after (a velocity change on the first frames off rails
             // tore the vessel apart). So aim the arc: start below the point, rising, so that the apex - level - is the
@@ -219,6 +233,74 @@ namespace KspTest
         public static double CoastSec = 2.2;
 
         /// <summary>
+        /// Place a vessel already flying (off rails) by moving it there rather than through an orbit: no rails, so no
+        /// coast and no wait to unpack (2-4 s a placement). Off by default: what other suites have measured was placed
+        /// the other way.
+        /// </summary>
+        public static bool QuickPlace;
+
+        /// <summary>
+        /// Moves a flying vessel to the condition without putting it on rails: every rigidbody shifted so its CoM is
+        /// at the point, the surface velocity the condition's (level, along the heading) by a change of all the parts'
+        /// velocities alike, which loads no joint, then the attitude as Place sets it.
+        /// </summary>
+        private static IEnumerator MoveTo(Condition c, double speed)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            CelestialBody body = v.mainBody;
+            Vector3d pos = body.GetWorldSurfacePosition(c.Lat, c.Lon, c.AltM);
+            Vector3d north = (body.GetWorldSurfacePosition(c.Lat + 1e-4, c.Lon, c.AltM) - pos).normalized;
+            Vector3d east = (body.GetWorldSurfacePosition(c.Lat, c.Lon + 1e-4, c.AltM) - pos).normalized;
+            Vector3d upDir = (pos - body.position).normalized;
+            double h = c.HeadingDeg * Math.PI / 180;
+            Vector3d level = (north * Math.Cos(h) + east * Math.Sin(h)).normalized;
+            // rising at what the five frames of pointing below take away, so that it is level when they are done (the
+            // vertical acceleration of Place's arc: gravity less the centrifugal and Coriolis terms)
+            double r0 = body.Radius + c.AltM;
+            double spin = body.rotationPeriod != 0 ? 2 * Math.PI / body.rotationPeriod : 0, cosLat = Math.Cos(c.Lat * Math.PI / 180);
+            double upAcc = -body.gravParameter / (r0 * r0) + speed * speed / r0 + spin * spin * r0 * cosLat * cosLat
+                           + 2 * spin * speed * Math.Sin(h) * cosLat;
+            double climb = -upAcc * 5 * TimeWarp.fixedDeltaTime;
+            // the surface velocity as of the last physics frame, against the one wanted (the move below changes the
+            // body's rotation under the vessel by no more than its own few km)
+            Vector3d dv = level * speed + upDir * climb - v.srf_velocity;
+            Vector3 shift = pos - v.CoMD;
+            // a rigidbody part's transform moved with it (a physicsless part's transform is its parent's child and
+            // goes along)
+            var moved = new HashSet<Transform>();
+            foreach (Part part in v.parts)
+                if (part.Rigidbody != null)
+                    moved.Add(part.transform);
+            foreach (Part part in v.parts)
+            {
+                if (part.Rigidbody == null)
+                    continue;
+                bool underMoved = false;
+                for (Transform t = part.transform.parent; t != null && !underMoved; t = t.parent)
+                    underMoved = moved.Contains(t);
+                if (!underMoved)
+                    part.transform.position += shift;
+            }
+            foreach (Part part in v.parts)
+                if (part.Rigidbody != null)
+                    part.Rigidbody.position = part.transform.position;
+            v.ChangeWorldVelocity(dv);
+            v.IgnoreGForces(10);
+            Log.Info($"probe place {c}: moved {shift.magnitude:F0} m, velocity changed {dv.magnitude:F1} m/s to {speed:F0} m/s");
+            for (int i = 0; i < 5; ++i)
+            {
+                Flight.PointAtAoA(c.AoADeg, level, upDir);
+                foreach (Part part in FlightGlobals.ActiveVessel.parts)
+                    if (part.Rigidbody != null)
+                        part.Rigidbody.angularVelocity = Vector3.zero;
+                yield return new WaitForFixedUpdate();
+            }
+            v = FlightGlobals.ActiveVessel;
+            Log.Info(string.Format(CultureInfo.InvariantCulture, "probe place {0}: moved, {1:+0.0;-0.0} m off the altitude, vertical {2:+0.00;-0.00} m/s, {3:F1} m/s",
+                                   c.Name, v.altitude - c.AltM, v.verticalSpeed, v.srfSpeed));
+        }
+
+        /// <summary>
         /// Holds the vessel at the condition's angle of attack, wings level and not rotating, for settleFrames physics
         /// frames, then samples frames more: each the force FAR applied in that frame and the prediction for the
         /// state the vessel measured. With pin off the vessel is left to fly as it is (an autopilot, say) and only
@@ -257,7 +339,7 @@ namespace KspTest
                     RhoFlight = v.atmDensity, Lat = v.latitude, Lon = v.longitude,
                     CtrlPitch = v.ctrlState.pitch, CtrlYaw = v.ctrlState.yaw, CtrlRoll = v.ctrlState.roll, Throttle = v.ctrlState.mainThrottle,
                     VerticalSpeed = v.verticalSpeed,
-                    HoldPitchKNm = pin && HoldMode == "torque" ? Vector3.Dot(Flight.LastHoldTorque, FarApi.PitchUpAxis(v)) : double.NaN,
+                    HoldPitchKNm = pin && (HoldMode == "torque" || HoldMode == "root") ? Vector3.Dot(Flight.LastHoldTorque, FarApi.PitchUpAxis(v)) : double.NaN,
                     EngineThrottle = Engines(v).Select(e => e.currentThrottle / Math.Max(0.01, e.thrustPercentage / 100.0)).DefaultIfEmpty(double.NaN).Average(),
                     VelLocal = v.ReferenceTransform.InverseTransformDirection(vel),
                     RhoPredicted = !predict ? double.NaN : FarApi.HasPredictAt

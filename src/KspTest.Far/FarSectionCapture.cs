@@ -32,6 +32,10 @@ namespace KspTest
         /// accumulates), with how many calls it had.</summary>
         public static readonly Dictionary<PartModule, (Vector3d force, int calls)> Wings = new Dictionary<PartModule, (Vector3d, int)>();
 
+        /// <summary>Each wing's torque (about the world origin, as FARCenterQuery.torque) from the same last call: the
+        /// change it made to the query it was given, so the force where the call put it.</summary>
+        public static readonly Dictionary<PartModule, Vector3d> WingTorques = new Dictionary<PartModule, Vector3d>();
+
         public static bool EnsurePatched()
         {
             if (_harmony != null) return true;
@@ -50,7 +54,8 @@ namespace KspTest
             Type wing = Reflect.FindType("ferram4.FARWingAerodynamicModel");
             foreach (MethodInfo m in wing.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                 if (m.Name == "PrecomputeCenterOfLift" && m.ReturnType == typeof(Vector3d) && m.DeclaringType == wing)
-                    _harmony.Patch(m, postfix: new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPostfix)));
+                    _harmony.Patch(m, new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPrefix)),
+                                   new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPostfix)));
             return true;
         }
 
@@ -60,14 +65,25 @@ namespace KspTest
 
         private static bool Capturing => _armed && System.Threading.Thread.CurrentThread.ManagedThreadId == _armedThread;
 
-        public static void Arm() { Parts.Clear(); Wings.Clear(); _armedThread = System.Threading.Thread.CurrentThread.ManagedThreadId; _armed = true; }
+        public static void Arm() { Parts.Clear(); Wings.Clear(); WingTorques.Clear(); _armedThread = System.Threading.Thread.CurrentThread.ManagedThreadId; _armed = true; }
         public static void Disarm() => _armed = false;
 
-        private static void WingPostfix(PartModule __instance, Vector3d __result)
+        private static void WingPrefix(object[] __args, out Vector3d __state)
+        {
+            __state = Vector3d.zero;
+            object q = Capturing && __args.Length > 3 ? __args[3] : null;
+            if (q != null && _torque != null)
+                __state = (Vector3d)_torque.GetValue(q);
+        }
+
+        private static void WingPostfix(PartModule __instance, Vector3d __result, object[] __args, Vector3d __state)
         {
             if (!Capturing) return;
             Wings.TryGetValue(__instance, out var w);
             Wings[__instance] = (__result, w.calls + 1);
+            object q = __args.Length > 3 ? __args[3] : null;
+            if (q != null && _torque != null)
+                WingTorques[__instance] = (Vector3d)_torque.GetValue(q) - __state;
         }
 
         private static void Prefix(object __instance, out Vector3d[] __state)
