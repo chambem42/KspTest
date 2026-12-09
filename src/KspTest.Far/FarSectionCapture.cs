@@ -52,10 +52,17 @@ namespace KspTest
             _harmony.Patch(apply, new HarmonyMethod(typeof(FarSectionCapture), nameof(Prefix)),
                            new HarmonyMethod(typeof(FarSectionCapture), nameof(Postfix)));
             Type wing = Reflect.FindType("ferram4.FARWingAerodynamicModel");
-            foreach (MethodInfo m in wing.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                if (m.Name == "PrecomputeCenterOfLift" && m.ReturnType == typeof(Vector3d) && m.DeclaringType == wing)
-                    _harmony.Patch(m, new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPrefix)),
-                                   new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPostfix)));
+            // a FAR whose prediction solves its wings itself (FARVesselAero's selective passes) takes each wing's force
+            // from PredictionForce and adds it to the centre query later, so PrecomputeCenterOfLift is not called there:
+            // the wing's last force (the one the solve adds) and its torque at the point it is added at, taken from that
+            MethodInfo predictionForce = wing.GetMethod("PredictionForce", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (predictionForce != null && predictionForce.ReturnType == typeof(bool))
+                _harmony.Patch(predictionForce, postfix: new HarmonyMethod(typeof(FarSectionCapture), nameof(PredictionForcePostfix)));
+            else
+                foreach (MethodInfo m in wing.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                    if (m.Name == "PrecomputeCenterOfLift" && m.ReturnType == typeof(Vector3d) && m.DeclaringType == wing)
+                        _harmony.Patch(m, new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPrefix)),
+                                       new HarmonyMethod(typeof(FarSectionCapture), nameof(WingPostfix)));
             return true;
         }
 
@@ -84,6 +91,18 @@ namespace KspTest
             object q = __args.Length > 3 ? __args[3] : null;
             if (q != null && _torque != null)
                 WingTorques[__instance] = (Vector3d)_torque.GetValue(q) - __state;
+        }
+
+        // the force a pass took replaces the one before it: a wing the last pass skipped keeps its earlier force, which is
+        // the one the solve adds (a call that failed adds nothing: zero). calls counts every call. PrecomputeCenterOfLift
+        // goes through PredictionForce too, so this sees every path
+        private static void PredictionForcePostfix(PartModule __instance, bool __result, ref Vector3d force, ref Vector3d at)
+        {
+            if (!Capturing) return;
+            Wings.TryGetValue(__instance, out var w);
+            Vector3d f = __result ? force : Vector3d.zero;
+            Wings[__instance] = (f, w.calls + 1);
+            WingTorques[__instance] = __result ? Vector3d.Cross(at, force) : Vector3d.zero;
         }
 
         private static void Prefix(object __instance, out Vector3d[] __state)
