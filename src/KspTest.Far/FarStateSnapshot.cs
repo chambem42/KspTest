@@ -13,14 +13,19 @@ namespace KspTest
     /// interaction objects and scratch, and the voxel parts' FARAeroPartModule - as path -> value, so two snapshots
     /// taken with nothing but a prediction between them show whatever the prediction left behind. Per-slot scratch
     /// arrays contribute only slot 0 (the flight's); other slots are a prediction's own. The vessel's FARVesselAero
-    /// (its voxel sections and the rest) is included, all but lastSimResults, the prediction API's own memo.
+    /// (its voxel sections and the rest) is included, all but lastSimResults, the prediction API's own memo, and the wing
+    /// groups' planform memos and their panels' (planformTanMemo, bodyFlatnessMemo; panelEdgeMemo, panelFlatMemo: one
+    /// value per voxelization, or per frame, kept by whichever pass finds it first, a prediction's included).
     /// </summary>
     public static class FarStateSnapshot
     {
         private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         private const int MaxDepth = 4;
         private const int MaxElements = 256;
-        private static readonly HashSet<string> Skipped = new HashSet<string> { "lastSimResults" };
+        private static readonly HashSet<string> Skipped = new HashSet<string>
+        {
+            "lastSimResults", "planformTanMemo", "bodyFlatnessMemo", "panelEdgeMemo", "panelFlatMemo"
+        };
 
         public static Dictionary<string, string> Take(Vessel v)
         {
