@@ -230,13 +230,17 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: ${{ inputs.artifact-path }}
-      # its commits sit on the checked-out one, which the shallow checkout may not reach far enough into
+      # its commits sit on the checked-out one, which the shallow checkout may not reach far enough into. No submodule
+      # fetches for the fetched history: an older commit in it can pin a submodule commit since rebased away, which
+      # the submodule's remote refuses; submodule update fetches the ones HEAD pins
       - name: Check out the bundle
         if: inputs.bundle != ''
         env:
           BUNDLE: ${{ inputs.bundle }}
         run: |
-          git fetch -q "$BUNDLE" HEAD || { git fetch -q --unshallow origin && git fetch -q "$BUNDLE" HEAD; }
+          git fetch -q --no-recurse-submodules "$BUNDLE" HEAD ||
+            { git fetch -q --no-recurse-submodules --unshallow origin &&
+              git fetch -q --no-recurse-submodules "$BUNDLE" HEAD; }
           git checkout -q --detach FETCH_HEAD
           git submodule update -q --init --recursive
           echo "testing $(git rev-parse --short=8 HEAD), from $BUNDLE"
