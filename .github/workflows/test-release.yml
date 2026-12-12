@@ -311,6 +311,8 @@ jobs:
       broker: ${{ inputs.broker }}
       statuses: false
       save-caches: false
+      # (the pull requests' tests timed for later runs' shards: durations are no code of theirs)
+      save-durations: true
 
   # only once the tests ran (a game: none, nothing published) and passed, and not on a dry run
   publish:

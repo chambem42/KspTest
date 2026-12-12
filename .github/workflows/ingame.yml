@@ -30,7 +30,8 @@ name: In-game tests
 # (summary, screenshots page and one commit status) and its durations saved, and CKAN's new downloads added to the
 # download cache. The steps are KspTest's actions (.github/actions), which a repository can also use in a workflow of
 # its own. Not from a fork's pull request, nor with save-caches false: the caches (what later runs install and deal
-# their tests by) stay the repository's.
+# their tests by) stay the repository's. save-durations saves the durations alone (a test release's run of pull
+# requests' code: their new tests' times, which the shards deal by, but none of their downloads).
 
 on:
   workflow_call:
@@ -119,6 +120,12 @@ on:
           code not yet merged, say). Never from a fork's pull request
         type: boolean
         default: true
+      save-durations:
+        description: >-
+          Whether the run saves the legs' test durations even with save-caches false (a test release: its pull
+          requests' tests timed, so later runs deal them by what they take). Never from a fork's pull request
+        type: boolean
+        default: false
 
     secrets:
       KSP_GAME_TOKEN:
@@ -312,7 +319,7 @@ jobs:
   durations-windows:
     needs: windows
     if: >-
-      always() && needs.windows.result != 'skipped' && inputs.shards > 1 && inputs.save-caches &&
+      always() && needs.windows.result != 'skipped' && inputs.shards > 1 && (inputs.save-caches || inputs.save-durations) &&
       github.event_name != 'pull_request_target'
     name: durations (windows)
     runs-on: ubuntu-24.04
@@ -325,7 +332,7 @@ jobs:
   durations-linux:
     needs: linux
     if: >-
-      always() && needs.linux.result != 'skipped' && inputs.shards > 1 && inputs.save-caches &&
+      always() && needs.linux.result != 'skipped' && inputs.shards > 1 && (inputs.save-caches || inputs.save-durations) &&
       github.event_name != 'pull_request_target'
     name: durations (linux)
     runs-on: ubuntu-24.04
