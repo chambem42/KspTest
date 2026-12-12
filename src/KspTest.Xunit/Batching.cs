@@ -174,6 +174,8 @@ namespace KspTest.Xunit
             public List<string> Local = new List<string>();
             public RunOptions Options = new RunOptions();
             public string? SkipReason;
+            /// <summary>Its own timeout (s; [UITest(TimeoutSec)], 0: none), for what it takes until a run of it is on record.</summary>
+            public double TimeoutSec;
 
             /// <summary>What has to be the same for tests to share a session (each test keeps its own timeout).</summary>
             public string Key => string.Join(";", InstanceManager.Normalize(Ckan)) + "|" +
@@ -275,8 +277,10 @@ namespace KspTest.Xunit
                     continue;
                 try
                 {
-                    planned.Add(Request.For(c.UniqueID, test, null, fact.GetNamedArgument<string>("Save"), fact.GetNamedArgument<string>("NewGame"),
-                        fact.GetNamedArgument<string>("Mods"), fact.GetNamedArgument<string>("Requires"), null));
+                    Request r = Request.For(c.UniqueID, test, null, fact.GetNamedArgument<string>("Save"), fact.GetNamedArgument<string>("NewGame"),
+                        fact.GetNamedArgument<string>("Mods"), fact.GetNamedArgument<string>("Requires"), null);
+                    r.TimeoutSec = fact.GetNamedArgument<double>("TimeoutSec");
+                    planned.Add(r);
                 }
                 catch (Exception)
                 {
@@ -301,7 +305,7 @@ namespace KspTest.Xunit
                     }
 
                 Live.Say($"shard {job} of {jobs}: {mine.Count} of {planned.Count} tests, " +
-                         $"~{mine.Sum(r => took!.TryGetValue(r.Test, out double t) ? t : UnknownSec):F0} s by their last durations");
+                         $"~{mine.Sum(r => Sec(r, took!)):F0} s by their last durations");
                 // the tests that run in a session of their own run in the first job
                 total = mine.Count + (job == 1 ? total - planned.Count : 0);
                 planned = mine;
@@ -315,13 +319,13 @@ namespace KspTest.Xunit
                     List<List<Request>> shards = maxKsps == 1 ? new List<List<Request>> { g.ToList() } : Split(g.ToList(), maxKsps, took!);
                     if (shards.Count > 1)
                         Live.Say($"{g.Count()} tests that share a session split into {shards.Count} side by side, by their last durations: " +
-                                 string.Join(", ", shards.Select(s => $"{s.Count} tests ~{s.Sum(r => took!.TryGetValue(r.Test, out double t) ? t : UnknownSec):F0} s")));
+                                 string.Join(", ", shards.Select(s => $"{s.Count} tests ~{s.Sum(r => Sec(r, took!)):F0} s")));
                     for (int i = 0; i < shards.Count; i++)
                     {
                         var b = new Batch(shards[i].ToArray())
                         {
                             Shard = i + 1, Shards = shards.Count, SideBySide = maxKsps > 1,
-                            EstimateSec = maxKsps == 1 ? 0 : shards[i].Sum(r => took!.TryGetValue(r.Test, out double t) ? t : UnknownSec),
+                            EstimateSec = maxKsps == 1 ? 0 : shards[i].Sum(r => Sec(r, took!)),
                         };
                         batches.Add(b);
                         foreach (Request r in shards[i])
@@ -344,10 +348,9 @@ namespace KspTest.Xunit
         /// </summary>
         internal static List<Request> ForShard(List<Request> planned, int shard, int shards, IReadOnlyDictionary<string, double> took)
         {
-            double Sec(Request r) => took.TryGetValue(r.Test, out double t) ? t : UnknownSec;
             var pieces = planned.GroupBy(r => r.Key).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .SelectMany(g => Split(g.ToList(), shards, took))
-                .Select(p => (Tests: p, Sec: p.Sum(Sec)))
+                .Select(p => (Tests: p, Sec: p.Sum(r => Sec(r, took))))
                 .OrderByDescending(p => p.Sec).ThenBy(p => p.Tests[0].Test, StringComparer.Ordinal).ToList();
             var load = new double[shards];
             var mine = new HashSet<Request>();
@@ -365,8 +368,18 @@ namespace KspTest.Xunit
         /// <summary>A shard runs no shorter than this: shorter, its KSP's load is too much of it.</summary>
         internal const double MinShardSec = 120;
 
-        /// <summary>What a test takes when no run of it is on record.</summary>
+        /// <summary>What a test takes when no run of it is on record and it sets no timeout of its own.</summary>
         internal const double UnknownSec = 30;
+
+        /// <summary>
+        ///     The share of its own timeout a test with no run on record is taken to take: a new test of minutes says so by
+        ///     its timeout (FAR's ships, 1800 s: 2 - 6 min), where UnknownSec had its shard run long.
+        /// </summary>
+        internal const double TimeoutShare = 0.1;
+
+        /// <summary>A test's time: its last recorded duration, else TimeoutShare of its own timeout, else UnknownSec.</summary>
+        internal static double Sec(Request r, IReadOnlyDictionary<string, double> took) =>
+            took.TryGetValue(r.Test, out double t) ? t : r.TimeoutSec > 0 ? TimeoutShare * r.TimeoutSec : UnknownSec;
 
         /// <summary>
         ///     A session's tests split into up to maxKsps shards, each a run of them in plan order (tests next to each other
@@ -374,7 +387,7 @@ namespace KspTest.Xunit
         /// </summary>
         internal static List<List<Request>> Split(List<Request> tests, int maxKsps, IReadOnlyDictionary<string, double> took)
         {
-            double[] sec = tests.Select(r => took.TryGetValue(r.Test, out double s) ? s : UnknownSec).ToArray();
+            double[] sec = tests.Select(r => Sec(r, took)).ToArray();
             double total = sec.Sum();
             int n = Math.Max(1, Math.Min(Math.Min(maxKsps, tests.Count), (int)(total / MinShardSec)));
             var shards = new List<List<Request>> { new List<Request>() };

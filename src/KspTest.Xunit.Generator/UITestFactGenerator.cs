@@ -168,6 +168,8 @@ namespace KspTest.Xunit.Generator
                             args.Add("Isolated = true");
                         if (t.Named.TryGetValue("Explicit", out object? explicitTest) && explicitTest is bool e && e)
                             args.Add("Explicit = true");
+                        if (t.Named.TryGetValue("TimeoutSec", out object? timeout) && timeout is double x && x > 0)
+                            args.Add("TimeoutSec = " + x.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                         sb.Append(inner).Append("[global::KspTest.Xunit.KspFact(").Append(string.Join(", ", args)).Append(")]\n");
                         sb.Append(inner).Append("public void ").Append(t.Method).Append("() => global::KspTest.Xunit.Ksp.Run(test: ")
                             .Append(Literal(t.Id)).Append(");\n");

@@ -62,6 +62,9 @@ namespace KspTest.Xunit
         /// <summary>A KSP session of its own, never shared with other tests that run alike (it leaves the game in a state others must not start from).</summary>
         public bool Isolated { get; set; }
 
+        /// <summary>The test's own timeout (s; [UITest(TimeoutSec)], 0: none): a tenth of it what it takes until a run of it is on record (Batching.Sec).</summary>
+        public double TimeoutSec { get; set; }
+
         /// <summary>
         ///     Skipped unless asked for: KSPTEST_EXPLICIT "1" (every explicit test) or a ";" list with this one's method name
         ///     ([UITest(Explicit = true)], for a test that is known to fail until a fix lands, or too long for every run).
