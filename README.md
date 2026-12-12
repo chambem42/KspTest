@@ -152,8 +152,11 @@ for each run, so it always has their latest build; `KspTest-local.txt` in the in
 An instance is a stock game from the user's KSP install (any install: its mods aren't copied), with `KSP_x64_Data`,
 `MonoBleedingEdge` and `GameData/Squad` as junctions to it, so it costs tens of MB plus its mods. CKAN installs the
 mods and their dependencies from the user's CKAN download cache. The instance's mods and their versions are in
-`KspTest-instance.json` in its folder, copied into each run's results as `ksp-instance.json`. Instances are never
-updated: delete one (`ksptest instances delete`) to get newer mods. Windows only so far.
+`KspTest-instance.json` in its folder, copied into each run's results as `ksp-instance.json`. An instance is reused,
+but like CI's new ones it has the newest mods: at most every hour (`ckanCheckHours` in the settings,
+`KSPTEST_CKAN_CHECK_HOURS`; 0 every run, -1 never) a run updates CKAN's module list and upgrades what it can, a
+version the mods pin (`Id=version`) aside, unless a KSP runs from the instance or one of its clones. Windows only so
+far.
 
 Three things are the user's to choose, once per machine, saved in `%APPDATA%\KspTest\settings.json`: the KSP install to
 copy the stock game from (`gameSource`; KspTest suggests the ones it finds), whether to use an existing `ckan.exe` or

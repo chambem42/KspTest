@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -8,7 +9,7 @@ namespace KspTest.Runner
     /// <summary>
     ///     This machine's settings for the KSP instances KspTest makes, shared by every project: %APPDATA%/KspTest/settings.json
     ///     (KSPTEST_SETTINGS moves it), the environment over it (KSPTEST_GAME, KSPTEST_CKAN, KSPTEST_INSTANCES,
-    ///     KSPTEST_CKAN_REPOS):
+    ///     KSPTEST_CKAN_REPOS, KSPTEST_CKAN_CHECK_HOURS):
     ///     <code>
     ///     { "gameSource": "C:/Program Files (x86)/Steam/steamapps/common/Kerbal Space Program",
     ///       "ckan": "C:/tools/ckan.exe", "instances": "D:/KspTest/instances" }
@@ -33,6 +34,13 @@ namespace KspTest.Runner
         /// </summary>
         public string? CkanRepos;
 
+        /// <summary>
+        ///     How often a reused instance checks CKAN for newer versions of its mods and upgrades them, in hours
+        ///     (ckanCheckHours, KSPTEST_CKAN_CHECK_HOURS; default 1, 0 at every use, negative never): CI's instances are new
+        ///     each run, so they have the newest.
+        /// </summary>
+        public double CkanCheckHours = 1;
+
         public static string FilePath =>
             Environment.GetEnvironmentVariable("KSPTEST_SETTINGS") is string p && p.Length > 0
                 ? p
@@ -49,6 +57,8 @@ namespace KspTest.Runner
             s.Ckan = Env("KSPTEST_CKAN") ?? s.Ckan;
             s.Instances = Env("KSPTEST_INSTANCES") ?? s.Instances;
             s.CkanRepos = Env("KSPTEST_CKAN_REPOS") ?? s.CkanRepos;
+            if (Env("KSPTEST_CKAN_CHECK_HOURS") is string h)
+                s.CkanCheckHours = double.Parse(h, CultureInfo.InvariantCulture);
             return s;
         }
 
@@ -67,6 +77,8 @@ namespace KspTest.Runner
             s.Ckan = Str(doc.RootElement, "ckan");
             s.Instances = Str(doc.RootElement, "instances");
             s.CkanRepos = Str(doc.RootElement, "ckanRepos");
+            if (doc.RootElement.TryGetProperty("ckanCheckHours", out JsonElement hours) && hours.ValueKind == JsonValueKind.Number)
+                s.CkanCheckHours = hours.GetDouble();
             return s;
         }
 
@@ -85,6 +97,8 @@ namespace KspTest.Runner
                     w.WriteString("instances", Instances);
                 if (CkanRepos != null)
                     w.WriteString("ckanRepos", CkanRepos);
+                if (CkanCheckHours != 1)
+                    w.WriteNumber("ckanCheckHours", CkanCheckHours);
                 w.WriteEndObject();
             }
 

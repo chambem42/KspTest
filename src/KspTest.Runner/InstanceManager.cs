@@ -17,8 +17,9 @@ namespace KspTest.Runner
     ///     folder name, as a CKAN mod goes by its identifier) and source game build, in a folder of the settings' instances
     ///     named for its mods and a hash (stock-1a2b3c4d, MechJeb2-5e6f7a8b, ...).  The local mods themselves are copied in
     ///     by each run (<see cref="Deployer.LocalMods" />), so it has their latest build.  One that exists and finished
-    ///     installing is reused as it is: nothing is updated (delete it to get newer mods).  Making one is locked per
-    ///     instance, so test processes asking for the same set at once make it once.
+    ///     installing is reused until CKAN has newer versions of its mods (<see cref="Newer" />, checked at most every
+    ///     ckanCheckHours): then it is made again beside it, name-v2, -v3, ..., as CI makes its instances new each run.
+    ///     Making one is locked per instance, so test processes asking for the same set at once make it once.
     /// </summary>
     public sealed class InstanceManager
     {
@@ -61,32 +62,54 @@ namespace KspTest.Runner
                     old.Save(dir);
                 }
 
+                // the newest version of it (name, name-v2, ...): one made again for newer mods goes beside the last
+                dir = Latest(dir);
+                string label = Path.GetFileName(dir);
                 InstanceInfo? info = InstanceInfo.Load(dir);
+                string? replaces = null;
                 if (info != null && info.Ready)
                 {
-                    log($"instance {name}: {dir}");
+                    log($"instance {label}: {dir}");
                     info.LastUsed = DateTime.Now;
+                    List<string>? newer = set.Count > 0 && _settings.CkanCheckHours >= 0 && _settings.Ckan != null &&
+                                          DateTime.Now - info.CkanChecked >= TimeSpan.FromHours(_settings.CkanCheckHours)
+                        ? Newer(dir, set, log)
+                        : null;
+                    if (newer == null || newer.Count == 0)
+                    {
+                        if (newer != null)
+                            info.CkanChecked = DateTime.Now;
+                        info.Save(dir);
+                        // (KSPBurst's compiler package, unpacked by its first run here: the shared one's)
+                        BurstShare.Share(dir, Root, log);
+                        EnsureQuickStart(dir, info, log);
+                        return new KspInstall(dir);
+                    }
+
+                    // made again, as CI makes its instances each run (CKAN resolves the mods afresh: a dependency added
+                    // since, as well as a version), in a folder of its own: runs that have this one carry on in it, and it is
+                    // pruned once unused (ksptest instances prune)
                     info.Save(dir);
-                    // (KSPBurst's compiler package, unpacked by its first run here: the shared one's)
-                    BurstShare.Share(dir, Root, log);
-                    EnsureQuickStart(dir, info, log);
-                    return new KspInstall(dir);
+                    replaces = dir;
+                    dir = NextVersion(dir);
+                    label = Path.GetFileName(dir);
+                    log($"instance {label}: newer mods than {Path.GetFileName(replaces)} on CKAN: {string.Join(", ", newer)}");
                 }
 
                 if (Directory.Exists(dir))
                 {
-                    log($"instance {name}: removing an unfinished one");
+                    log($"instance {label}: removing an unfinished one");
                     StockBase.DeleteTree(dir);
                 }
 
-                log($"instance {name}: making it in {dir}" + (set.Count + local.Count > 0 ? $" with {string.Join(", ", set.Concat(local))}" : " (stock)"));
+                log($"instance {label}: making it in {dir}" + (set.Count + local.Count > 0 ? $" with {string.Join(", ", set.Concat(local))}" : " (stock)"));
                 var clock = Stopwatch.StartNew();
                 try
                 {
                     StockBase.Create(source.Root, dir, log);
                     info = new InstanceInfo
                     {
-                        Name = name, Mods = set, Local = local, GameSource = source.Root, GameBuild = build, Created = DateTime.Now, LastUsed = DateTime.Now,
+                        Name = label, Mods = set, Local = local, GameSource = source.Root, GameBuild = build, Created = DateTime.Now, LastUsed = DateTime.Now,
                     };
                     info.Save(dir);
                     if (set.Count > 0)
@@ -99,6 +122,7 @@ namespace KspTest.Runner
                         ckan.Update(dir, log);
                         ckan.Install(dir, set, log);
                         info.Installed = ckan.Installed(dir);
+                        info.CkanChecked = DateTime.Now;
                     }
 
                     info.Ready = true;
@@ -106,13 +130,15 @@ namespace KspTest.Runner
                 }
                 catch (Exception)
                 {
-                    log($"instance {name}: making it failed; removing {dir}");
+                    log($"instance {label}: making it failed; removing {dir}");
                     try { StockBase.DeleteTree(dir); }
                     catch (Exception e) { log($"could not remove {dir}: {e.Message}"); }
                     throw;
                 }
 
-                log($"instance {name}: ready in {clock.Elapsed.TotalSeconds:F0} s" +
+                if (replaces != null)
+                    CopyKept(replaces, dir, log);
+                log($"instance {label}: ready in {clock.Elapsed.TotalSeconds:F0} s" +
                     (info.Installed.Count > 0 ? ": " + string.Join(", ", info.Installed.Select(kv => $"{kv.Key} {kv.Value}")) : ""));
                 EnsureQuickStart(dir, info, log);
                 return new KspInstall(dir);
@@ -163,6 +189,79 @@ namespace KspTest.Runner
             catch (Exception e)
             {
                 log($"instance {info.Name}: QuickStart not installed: {e.Message}");
+            }
+        }
+
+        /// <summary>
+        ///     The instance's CKAN modules (dependencies and QuickStart too) CKAN has a newer version of, its module list
+        ///     updated first, a mod the set pins ("Id=version") aside; null when CKAN cannot say (unreachable, refusing):
+        ///     the instance is used as it is.
+        /// </summary>
+        private List<string>? Newer(string dir, List<string> set, Action<string> log)
+        {
+            try
+            {
+                var ckan = new Ckan(_settings.Ckan!);
+                ckan.Update(dir, log);
+                var pinned = new HashSet<string>(set.Where(m => m.Contains('=')).Select(m => m.Split('=')[0].Trim()), StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> upgradable = ckan.Upgradable(dir).Where(kv => !pinned.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                if (upgradable.Count == 0)
+                    return new List<string>();
+                // not the ones CKAN would only install again (a local mod's folder in place of its copy): the same version
+                Dictionary<string, string> latest = ckan.Available(dir, upgradable.Keys);
+                return upgradable.Where(kv => latest.TryGetValue(kv.Key, out string? v) && v != kv.Value).OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(kv => $"{kv.Key} {kv.Value} -> {latest[kv.Key]}").ToList();
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is IOException || e is System.ComponentModel.Win32Exception)
+            {
+                log($"could not check CKAN for newer mods: {e.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>The instance's newest version: the folder itself or name-vN, the highest N made, else the highest begun.</summary>
+        private static string Latest(string dir)
+        {
+            List<(int N, string Dir)> versions = Versions(dir);
+            return versions.Where(v => InstanceInfo.Load(v.Dir)?.Ready == true).Select(v => v.Dir).FirstOrDefault()
+                   ?? versions.Select(v => v.Dir).FirstOrDefault() ?? dir;
+        }
+
+        // name-v(N+1) for name-vN (name counting as 1); one there unfinished is removed and made again
+        private static string NextVersion(string current)
+        {
+            Match m = Regex.Match(current.TrimEnd('\\', '/'), @"^(.*?)(?:-v(\d+))?$");
+            return $"{m.Groups[1].Value}-v{(m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 1) + 1}";
+        }
+
+        // the instance's folders, newest first: name is 1, name-v2 2, ... (the base given as either)
+        private static List<(int N, string Dir)> Versions(string dir)
+        {
+            string first = Regex.Replace(dir.TrimEnd('\\', '/'), @"-v\d+$", "");
+            string parent = Path.GetDirectoryName(first)!, name = Path.GetFileName(first);
+            var versions = new List<(int N, string Dir)>();
+            if (Directory.Exists(first))
+                versions.Add((1, first));
+            if (Directory.Exists(parent))
+                foreach (string d in Directory.GetDirectories(parent, name + "-v*"))
+                    if (Regex.Match(Path.GetFileName(d), "^" + Regex.Escape(name) + @"-v(\d+)$") is Match m && m.Success)
+                        versions.Add((int.Parse(m.Groups[1].Value), d));
+            return versions.OrderByDescending(v => v.N).ToList();
+        }
+
+        /// <summary>What a new version of an instance takes from the one it replaces: saves played in it by hand, its settings.cfg.</summary>
+        private static void CopyKept(string from, string to, Action<string> log)
+        {
+            try
+            {
+                if (Directory.Exists(Path.Combine(from, "saves")))
+                    Deployer.CopyDir(Path.Combine(from, "saves"), Path.Combine(to, "saves"));
+                if (File.Exists(Path.Combine(from, "settings.cfg")))
+                    File.Copy(Path.Combine(from, "settings.cfg"), Path.Combine(to, "settings.cfg"), true);
+            }
+            catch (IOException e)
+            {
+                log($"could not copy the saves and settings.cfg of {from}: {e.Message}");
             }
         }
 
@@ -266,6 +365,8 @@ namespace KspTest.Runner
         public DateTime Created;
         public DateTime LastUsed;
         public bool Ready;
+        /// <summary>When its mods were last made the newest CKAN has (made, or upgraded on a use).</summary>
+        public DateTime CkanChecked;
 
         /// <summary>Every module CKAN installed, dependencies too, with its version.</summary>
         public Dictionary<string, string> Installed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -293,6 +394,8 @@ namespace KspTest.Runner
                 if (r.TryGetProperty("local", out JsonElement local))
                     foreach (JsonElement m in local.EnumerateArray())
                         i.Local.Add(m.GetString()!);
+                if (r.TryGetProperty("ckanChecked", out JsonElement checkedAt))
+                    i.CkanChecked = checkedAt.GetDateTime();
                 foreach (JsonProperty p in r.GetProperty("installed").EnumerateObject())
                     i.Installed[p.Name] = p.Value.GetString() ?? "";
                 return i;
@@ -323,6 +426,8 @@ namespace KspTest.Runner
                 w.WriteString("created", Created);
                 w.WriteString("lastUsed", LastUsed);
                 w.WriteBoolean("ready", Ready);
+                if (CkanChecked != default)
+                    w.WriteString("ckanChecked", CkanChecked);
                 w.WriteStartObject("installed");
                 foreach (KeyValuePair<string, string> kv in Installed.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
                     w.WriteString(kv.Key, kv.Value);

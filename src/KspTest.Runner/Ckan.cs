@@ -45,16 +45,52 @@ namespace KspTest.Runner
             Check(Run(log, args.ToArray()), "install " + string.Join(" ", mods));
         }
 
-        /// <summary>The installed modules and their versions, those installed as dependencies too.</summary>
-        public Dictionary<string, string> Installed(string gameDir)
+        /// <summary>Upgrades the modules (identifiers) to the newest their game takes, no recommendations.</summary>
+        public void Upgrade(string gameDir, IEnumerable<string> modules, Action<string> log)
         {
-            Result r = Run(_ => { }, "list", "--porcelain", "--gamedir", gameDir, "--headless");
-            Check(r, "list");
-            // "- Identifier version" (explicitly installed) or "+ Identifier version" (a dependency), "@ ..." autodetected ...
+            var args = new List<string> { "upgrade", "--gamedir", gameDir, "--headless", "--no-recommends" };
+            args.AddRange(modules);
+            Check(Run(log, args.ToArray()), "upgrade " + string.Join(" ", modules));
+        }
+
+        /// <summary>The installed modules and their versions, those installed as dependencies too.</summary>
+        public Dictionary<string, string> Installed(string gameDir) => List(gameDir, @"[-+@~?!^X]");
+
+        /// <summary>
+        ///     The installed modules CKAN would upgrade (as of its last update), with the installed version: a newer version, or
+        ///     the same one again when files it installed are gone (a local build's folder in place of CKAN's copy).
+        /// </summary>
+        public Dictionary<string, string> Upgradable(string gameDir) => List(gameDir, @"\^");
+
+        /// <summary>The newest version of each module (identifiers) the game can take, as of CKAN's last update.</summary>
+        public Dictionary<string, string> Available(string gameDir, IEnumerable<string> modules)
+        {
+            var args = new List<string> { "available", "--gamedir", gameDir, "--headless" };
+            args.AddRange(modules);
+            Result r = Run(_ => { }, args.ToArray());
+            Check(r, "available");
+            // "* Identifier (version) - Name"
             var mods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string line in r.Output)
             {
-                Match m = Regex.Match(line, @"^[-+@~?!^X]\s+(\S+)\s+(.+)$");
+                Match m = Regex.Match(line, @"^\*\s+(\S+)\s+\(([^)]*)\)");
+                if (m.Success)
+                    mods[m.Groups[1].Value] = m.Groups[2].Value.Trim();
+            }
+
+            return mods;
+        }
+
+        // "- Identifier version" (explicitly installed) or "+ Identifier version" (a dependency), "^ ..." upgradable,
+        // "@ ..." autodetected ...: the lines whose mark matches
+        private Dictionary<string, string> List(string gameDir, string marks)
+        {
+            Result r = Run(_ => { }, "list", "--porcelain", "--gamedir", gameDir, "--headless");
+            Check(r, "list");
+            var mods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in r.Output)
+            {
+                Match m = Regex.Match(line, $@"^{marks}\s+(\S+)\s+(.+)$");
                 if (m.Success)
                     mods[m.Groups[1].Value] = m.Groups[2].Value.Trim();
             }
