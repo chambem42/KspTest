@@ -185,7 +185,15 @@ runs:
         GH_TOKEN: ${{ steps.game.outputs.token }}
         GAME_REPO: ${{ steps.game.outputs.repo }}
         RELEASE: ${{ inputs.game-release }}-${{ runner.os == 'Windows' && 'windows' || 'linux' }}
-      run: gh release download "$RELEASE" -R "$GAME_REPO" -p '*.7z.*' -D "$KSPTEST_WORK/game-archive"
+      # (retried: a connection reset mid-download failed a shard before any test ran)
+      run: |
+        for try in 1 2 3 4; do
+          gh release download "$RELEASE" -R "$GAME_REPO" -p '*.7z.*' -D "$KSPTEST_WORK/game-archive" --clobber && exit 0
+          [ $try = 4 ] && break
+          echo "::warning::game download failed (try $try of 4), retrying in $((try * 15)) s"
+          sleep $((try * 15))
+        done
+        exit 1
     - name: Extract the game
       shell: bash
       env:
@@ -203,7 +211,7 @@ runs:
         CKAN_SHA256: ${{ inputs.ckan-sha256 }}
       run: |
         mkdir -p "$(dirname "$KSPTEST_CKAN")"
-        curl -fsSL -o "$KSPTEST_CKAN" "https://github.com/KSP-CKAN/CKAN/releases/download/$CKAN/ckan.exe"
+        curl -fsSL --retry 3 --retry-all-errors -o "$KSPTEST_CKAN" "https://github.com/KSP-CKAN/CKAN/releases/download/$CKAN/ckan.exe"
         echo "$CKAN_SHA256  $KSPTEST_CKAN" | sha256sum -c -
     # workspace paths and cross-OS archives: one entry restores on either OS
     - name: CKAN download cache
