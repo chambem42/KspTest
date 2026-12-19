@@ -12,6 +12,9 @@
     release-asset limit, and tested after it is written. A new random key goes to key.txt beside the volumes unless -Key
     is given: it is the only copy, so put it in the repo secret and then delete the file.
 
+    With -Expansion, only that expansion's folder (GameData/SquadExpansion/NAME) is packed, as ksp-VERSION-name: the
+    workflows lay it over either platform's game (the setup action's dlc), so it needs the game's key (-Key or -KeyFile).
+
     Nothing is uploaded. The gh commands to do it are printed at the end.
 
 .EXAMPLE
@@ -21,6 +24,10 @@
 .EXAMPLE
     .\Pack-KspGame.ps1 -DockerVolume ksptest-ksp -Out D:\ksp-ci -Key (Get-Content D:\ksp-ci\key.txt)
     Linux build from KspTest's Docker volume (docker/README.md), with the same key as the Windows one.
+
+.EXAMPLE
+    .\Pack-KspGame.ps1 -Expansion Serenity -Out D:\ksp-ci -KeyFile D:\ksp-ci\key.txt
+    Breaking Ground alone (ksp-1.12.5-serenity), for both platforms, with the games' key.
 #>
 [CmdletBinding()]
 param(
@@ -36,8 +43,15 @@ param(
     # Also pack GameData/SquadExpansion (Making History, Breaking Ground)
     [switch]$IncludeDlc,
 
-    # The archive key; a new random one when not given
+    # Pack only this expansion (GameData/SquadExpansion/NAME: Serenity is Breaking Ground, MakingHistory), for any
+    # platform's game; needs the games' key
+    [string]$Expansion,
+
+    # The archive key; a new random one when not given (nor -KeyFile)
     [string]$Key,
+
+    # A file holding the archive key (its first line)
+    [string]$KeyFile,
 
     # Only list what would be packed (and write the list file): no archive, no key
     [switch]$ListOnly,
@@ -52,6 +66,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if ($KeyFile) {
+    if ($Key) { throw 'give -Key or -KeyFile, not both' }
+    $Key = (Get-Content -LiteralPath $KeyFile -TotalCount 1).Trim()
+    if (-not $Key) { throw "no key in $KeyFile" }
+}
+if ($Expansion -and -not $Key -and -not $ListOnly) { throw "-Expansion packs with the games' key: give -Key or -KeyFile" }
+if ($Expansion -and $IncludeDlc) { throw 'give -Expansion or -IncludeDlc, not both' }
+
 # StockBase.cs's lists, less settings.cfg (the player's)
 $rootFiles = 'KSP_x64.exe', 'UnityPlayer.dll', 'UnityCrashHandler64.exe', 'KSP.x86_64', 'UnityPlayer.so',
              'buildID.txt', 'buildID64.txt', 'readme.txt', 'LegalNotice.txt', 'Physics.cfg'
@@ -59,6 +81,8 @@ $bigDirs = @('KSP_x64_Data', 'KSP_Data', 'MonoBleedingEdge', 'GameData/Squad')
 if ($IncludeDlc) { $bigDirs += 'GameData/SquadExpansion' }
 $smallDirs = 'Internals', 'Missions', 'Resources', 'sounds', 'Ships/VAB', 'Ships/SPH', 'Ships/@thumbs/VAB',
              'Ships/@thumbs/SPH', 'saves/scenarios', 'saves/training'
+# -Expansion: its folder alone (set once its name is checked, below)
+if ($Expansion) { $rootFiles = @(); $smallDirs = @() }
 
 # Not stock, wherever a mod or the player left them (relative paths, '/' separated)
 $junk = @(
@@ -93,6 +117,14 @@ $build = if ($buildFile) { (Select-String -Path $buildFile -Pattern 'build id = 
 $version = switch ($build) { '03190' { '1.12.5' } default { "build$build" } }
 if ($build -ne '03190') { Write-Warning "build id $build is not KSP 1.12.5's (03190)" }
 $name = "ksp-$version-$platform"
+if ($Expansion) {
+    $dir = Join-Path $Source "GameData/SquadExpansion/$Expansion"
+    if (-not (Test-Path -LiteralPath $dir)) { throw "no ${dir}: the expansion is not installed there" }
+    # its folder's own spelling (Serenity), whatever case was asked
+    $Expansion = (Get-ChildItem -LiteralPath (Split-Path $dir) -Directory | Where-Object Name -eq $Expansion).Name
+    $bigDirs = @("GameData/SquadExpansion/$Expansion")
+    $name = "ksp-$version-$($Expansion.ToLowerInvariant())"
+}
 
 $existing = Get-ChildItem $Out -Filter "$name.7z*" -ErrorAction SilentlyContinue
 if ($existing) { throw "$Out already has $name.7z volumes: move or delete them first" }
@@ -181,6 +213,15 @@ Write-Host "  $name.files.txt  (what is in it; not needed by CI)"
 if ($newKey) { Write-Host "  key.txt  (the only copy of the key)" }
 
 $vols = ($volumes | ForEach-Object { '"' + $_.FullName + '"' }) -join ' '
+if ($Expansion) {
+    Write-Host @"
+
+Next, by hand:
+  # the volumes, as a release beside the games' (the workflows' dlc input names it: $($Expansion.ToLowerInvariant()))
+  gh release create $name $vols -R $GameRepo --title $name --notes "encrypted"
+"@
+    return
+}
 Write-Host @"
 
 Next, by hand:

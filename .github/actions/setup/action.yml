@@ -26,6 +26,12 @@ inputs:
   game-release:
     description: The release's name, without the platform (ksp-1.12.5 -> ksp-1.12.5-windows)
     default: ksp-1.12.5
+  dlc:
+    description: >-
+      Expansions laid over the game, space separated (serenity: Breaking Ground): each from the game repository's
+      release game-release-NAME (ksp-1.12.5-serenity, one for both platforms: Pack-KspGame.ps1 -Expansion), same key.
+      Empty for the bare game
+    default: serenity
   window:
     description: The game's window, and so the screenshots, WIDTHxHEIGHT (Linux batchmode draws 640x480 whatever is asked)
     default: ""
@@ -179,30 +185,50 @@ runs:
         echo "::add-mask::$token"; echo "::add-mask::$key"
         echo "the broker's game: $repo"
         { echo "repo=$repo"; echo "token=$token"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
+    # the platform's game, then each expansion's release (GameData/SquadExpansion/...) laid over it
+    - name: Releases
+      id: releases
+      shell: bash
+      env:
+        RELEASE: ${{ inputs.game-release }}
+        DLC: ${{ inputs.dlc }}
+      run: |
+        list="$RELEASE-$([ "$RUNNER_OS" = Windows ] && echo windows || echo linux)"
+        for d in $DLC; do list="$list $RELEASE-${d,,}"; done
+        echo "list=$list" >> "$GITHUB_OUTPUT"
     - name: Download the game
       shell: bash
       env:
         GH_TOKEN: ${{ steps.game.outputs.token }}
         GAME_REPO: ${{ steps.game.outputs.repo }}
-        RELEASE: ${{ inputs.game-release }}-${{ runner.os == 'Windows' && 'windows' || 'linux' }}
+        RELEASES: ${{ steps.releases.outputs.list }}
       # (retried: a connection reset mid-download failed a shard before any test ran)
       run: |
-        for try in 1 2 3 4; do
-          gh release download "$RELEASE" -R "$GAME_REPO" -p '*.7z.*' -D "$KSPTEST_WORK/game-archive" --clobber && exit 0
-          [ $try = 4 ] && break
-          echo "::warning::game download failed (try $try of 4), retrying in $((try * 15)) s"
-          sleep $((try * 15))
+        for rel in $RELEASES; do
+          for try in 1 2 3 4; do
+            gh release download "$rel" -R "$GAME_REPO" -p '*.7z.*' -D "$KSPTEST_WORK/game-archive" --clobber && continue 2
+            if [ "$rel" != "${RELEASES%% *}" ] && ! gh release view "$rel" -R "$GAME_REPO" >/dev/null 2>&1; then
+              echo "::error::no release $rel in $GAME_REPO: pack it (ci/Pack-KspGame.ps1 -Expansion) or leave it out of dlc"
+              exit 1
+            fi
+            [ $try = 4 ] && break
+            echo "::warning::$rel download failed (try $try of 4), retrying in $((try * 15)) s"
+            sleep $((try * 15))
+          done
+          exit 1
         done
-        exit 1
     - name: Extract the game
       shell: bash
       env:
         KSP_GAME_KEY: ${{ steps.game.outputs.key }}
-        RELEASE: ${{ inputs.game-release }}-${{ runner.os == 'Windows' && 'windows' || 'linux' }}
+        RELEASES: ${{ steps.releases.outputs.list }}
       run: |
-        7z x -y -bso0 -bsp0 "-p$KSP_GAME_KEY" "-o$KSPTEST_GAME" "$KSPTEST_WORK/game-archive/$RELEASE.7z.001"
+        for rel in $RELEASES; do
+          7z x -y -bso0 -bsp0 "-p$KSP_GAME_KEY" "-o$KSPTEST_GAME" "$KSPTEST_WORK/game-archive/$rel.7z.001"
+        done
         rm -rf "$KSPTEST_WORK/game-archive"
         if [ -f "$KSPTEST_GAME/KSP.x86_64" ]; then chmod +x "$KSPTEST_GAME/KSP.x86_64"; fi
+        if [ -d "$KSPTEST_GAME/GameData/SquadExpansion" ]; then echo "expansions: $(ls "$KSPTEST_GAME/GameData/SquadExpansion")"; fi
     # a release pinned and checked: a new CKAN cannot change a run overnight
     - name: CKAN
       shell: bash

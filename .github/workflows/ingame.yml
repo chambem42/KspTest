@@ -64,6 +64,12 @@ on:
         description: CKAN identifiers installed into the game itself (what the test project builds against), space separated
         type: string
         default: ""
+      dlc:
+        description: >-
+          Expansions laid over the game, space separated (serenity: Breaking Ground), each a release of the game
+          repository (the setup action's dlc). Empty for the bare game
+        type: string
+        default: serenity
       prepare:
         description: >-
           A bash command run in the repository before the tests, with the game set up (KSPTEST_GAME, KSPTEST_ROOT): to
@@ -232,6 +238,7 @@ jobs:
           broker: ${{ inputs.broker }}
           shard: ${{ matrix.shard }}
           mods: ${{ inputs.mods }}
+          dlc: ${{ inputs.dlc }}
       - uses: actions/download-artifact@v8
         if: inputs.artifact != ''
         with:

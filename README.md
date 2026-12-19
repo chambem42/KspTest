@@ -212,7 +212,9 @@ read-only on that repository alone) and `KSP_GAME_KEY` (the archive key), passed
 neither, the in-game jobs are skipped with a notice. A fork's pull request runs only once someone with write access has reviewed its
 latest commit and labelled it `run-ingame`. Inputs (`.github/workflows/ingame.yml`): `legs` (`["windows", "linux"]`),
 `shards` (jobs each leg is split between), `filter`, `test-args`, `mods` (CKAN mods installed into the game itself, to
-build against), `prepare` (a command run before the tests: staging references, say), `artifact` (a build job's output),
+build against), `dlc` (expansions laid over the game, `serenity` (Breaking Ground) by default: each a release
+`ksp-1.12.5-NAME` of the game repository for both platforms, packed with the game's key by `Pack-KspGame.ps1
+-Expansion`; a game of a repository's own without it needs `dlc: ''`), `prepare` (a command run before the tests: staging references, say), `artifact` (a build job's output),
 `coverage` (the mod's assemblies, as built: line coverage with AltCover on Windows, `ci/coverage/`, reported in the leg's
 summary), `broker` (the game broker's URL), `before` (a command run in the first Windows job before its tests, after instrumenting: unit tests, their
 counts joining the coverage), `statuses` (false: no commit statuses), `save-caches` (false: neither durations nor CKAN
